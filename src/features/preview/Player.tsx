@@ -28,11 +28,8 @@ export function Player({
   const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [playhead, setPlayhead] = useState(0);
-  const [fullSourcePreviewId, setFullSourcePreviewId] = useState<string | null>(
-    null,
-  );
-  const reviewingFullSource =
-    !!visualRange && fullSourcePreviewId === visualRange.candidate.id;
+  const [fullSourceReview, setFullSourceReview] = useState<VisualRange | null>(null);
+  const reviewingFullSource = !!visualRange && fullSourceReview === visualRange;
   const contextStart = reviewingFullSource
     ? 0
     : (visualRange?.contextStart ?? 0);
@@ -52,10 +49,6 @@ export function Player({
     : "";
 
   useEffect(() => {
-    setFullSourcePreviewId(null);
-  }, [preview?.asset_id, preview?.id]);
-
-  useEffect(() => {
     activeRangeKey.current = rangeKey;
     advanced.current = false;
     prepared.current = false;
@@ -64,7 +57,10 @@ export function Player({
     setPlayhead(startFrame);
     setPlaying(false);
     const element = video.current;
-    if (element?.readyState && preview) prepare(element);
+    if (element?.readyState && preview) {
+      element.pause();
+      prepare(element);
+    }
     // The video element is keyed by the original range below. Its metadata
     // callback is the normal path; this handles cached metadata as well.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -258,9 +254,7 @@ export function Player({
             className="secondary full-source-toggle"
             onClick={() => {
               video.current?.pause();
-              setFullSourcePreviewId(
-                reviewingFullSource ? null : visualRange.candidate.id,
-              );
+              setFullSourceReview(reviewingFullSource ? null : visualRange);
             }}
           >
             {reviewingFullSource

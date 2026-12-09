@@ -232,12 +232,21 @@ test("visual candidates can be previewed, selected and independently trimmed", a
   await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeLessThan(0.05);
   await page.getByRole("button", { name: "Play full source video" }).click();
   await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(1.25);
-  await page.getByRole("button", { name: "Pause full source video" }).click();
+  // The two-second source can finish while Playwright schedules the next click.
   await page.getByRole("button", { name: "Return to match preview" }).click();
+  await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true);
+  await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeCloseTo(6 / 30, 2);
   await expect(
     page.getByRole("slider", { name: "Position within selected clip" }),
   ).toBeVisible();
   await expect(page.locator(".assembly-controls span")).toContainText("/ 1.0s");
+  // Selecting the same result again opens its cut even during full-source playback.
+  await page.getByRole("button", { name: "View full source video" }).click();
+  await page.getByRole("button", { name: "Play full source video" }).click();
+  await page.getByRole("button", { name: "Preview & adjust visual match 1" }).click();
+  await expect(page.getByRole("slider", { name: "Selected cut in frame" })).toBeVisible();
+  await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true);
+  await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeCloseTo(6 / 30, 2);
   expect(writeRequests).toEqual([]);
   expect(
     await page
