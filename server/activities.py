@@ -219,6 +219,9 @@ def inspect_candidates(project_id, query, shortlist, frames, hashes, status):
                 candidates.append(result)
     candidates = distinct_activities(candidates)[:5]
     status["checked_candidates"] = len(verdicts)
+    status["no_match_candidates"] = sum(
+        verdict["decision"] == "no_match" for verdict in verdicts.values()
+    )
     status["pipeline"] = VERSION
     status["incomplete"] = bool(error) or len(verdicts) < len(specs)
     if error:

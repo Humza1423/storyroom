@@ -66,3 +66,28 @@ def test_negative_and_duration_denominators_are_separate():
     assert metrics["duration_fulfilled_with_relevant_cut"] == 1
     rows[0]["results"][0]["end_frame"] = 150
     assert score(rows, key)["duration_fulfilled_with_relevant_cut"] == 0
+
+
+def test_shortlist_coverage_distinguishes_error_unchecked_and_confirmed_absence():
+    status = {
+        "checked_candidates": 2,
+        "no_match_candidates": 2,
+        "has_more": False,
+        "inspection_diagnostics": {"candidates": [{}, {}]},
+    }
+
+    def metrics(**changes):
+        key = {"queries": [{"id": "n", "kind": "negative", "relevant": []}]}
+        row = {"id": "n", "status": {**status, **changes}, "total_seconds": 1}
+        return score([row], key)
+
+    assert metrics()["provider_or_validation_errors"] == 0
+    assert metrics()["negative_confirmed_absences"] == 1
+    assert metrics(checked_candidates=1)["provider_or_validation_errors"] == 1
+    for changes in (
+        {"has_more": True},
+        {"no_match_candidates": 1},
+        {"inspection_diagnostics": {}},
+        {"checked_candidates": 1},
+    ):
+        assert metrics(**changes)["negative_unresolved"] == 1

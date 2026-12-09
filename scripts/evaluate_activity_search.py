@@ -135,8 +135,8 @@ def observe_dispatches(ai, grounding, budget, counts, fps):
     original_client, original_clip = ai.embedding_client, grounding.verification_clip
     durations = {}
 
-    def observed_clip(proxy, start, end):
-        video = original_clip(proxy, start, end)
+    def observed_clip(proxy, start, end, **sampling):
+        video = original_clip(proxy, start, end, **sampling)
         digest = hashlib.sha256(video).digest()
         durations[digest] = max(durations.get(digest, 0), (end - start) / fps)
         return video
@@ -209,6 +209,31 @@ def hit(candidate, target):
     return overlap / max(1 / 30, max(right, end) - min(left, start)) >= 0.5
 
 
+def inspection_error(row):
+    status = row.get("status", {})
+    diagnostics = status.get("inspection_diagnostics", {})
+    candidates = diagnostics.get("candidates")
+    checked = status.get("checked_candidates")
+    return (
+        bool(row.get("error") or diagnostics.get("error_code"))
+        or row.get("inspection_status") in ("failed", "cancelled")
+        or (isinstance(candidates, list) and checked != len(candidates))
+    )
+
+
+def confirmed_absence(row):
+    status = row.get("status", {})
+    candidates = status.get("inspection_diagnostics", {}).get("candidates")
+    return bool(
+        candidates
+        and not row.get("results")
+        and not inspection_error(row)
+        and status.get("has_more") is False
+        and not status.get("incomplete")
+        and status.get("no_match_candidates") == len(candidates)
+    )
+
+
 def score(rows, key):
     expected = {row["id"]: row for row in key["queries"]}
     positive = [r for r in rows if expected[r["id"]]["kind"] != "negative"]
@@ -243,11 +268,10 @@ def score(rows, key):
             "returned": len(returned),
         },
         "negative_false_returns": sum(bool(r.get("results")) for r in negative),
-        "provider_or_validation_errors": sum(
-            bool(r.get("error"))
-            or r.get("inspection_status") in ("failed", "cancelled")
-            or r.get("status", {}).get("checked_candidates", 5) < 5
-            for r in rows
+        "provider_or_validation_errors": sum(inspection_error(r) for r in rows),
+        "negative_confirmed_absences": sum(confirmed_absence(r) for r in negative),
+        "negative_unresolved": sum(
+            not r.get("results") and not confirmed_absence(r) for r in negative
         ),
         "duration_queries": len(durations),
         "duration_fulfilled_with_relevant_cut": sum(

@@ -270,3 +270,22 @@ def test_stop_retains_partial_result_and_does_not_start_next_query(tmp_path):
     assert saved["unfinished_query_ids"] == ["one", "two"]
     assert not saved["evaluation_complete"]
     assert "in_progress_query" not in saved
+
+
+def test_dense_endpoint_forwarded_and_charged_at_source_clock(tmp_path):
+    _, report, budget = budget_at(tmp_path, seconds=6)
+    ai, grounding = fake_modules(lambda **_: "ok")
+    samples = []
+
+    def clip(proxy, start, end, *, sample_fps):
+        samples.append(sample_fps)
+        return b"dense-video"
+
+    grounding.verification_clip = clip
+    with evaluation.observe_dispatches(
+        ai, grounding, budget, {"video_requests": 0}, 30
+    ):
+        video = grounding.verification_clip(None, 30, 210, sample_fps=6)
+        ai.embedding_client().models.generate_content(contents=[video_part(video)])
+    assert samples == [6]
+    assert report["evaluation_budget"]["supplied_video_seconds"] == 6
