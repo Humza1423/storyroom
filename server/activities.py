@@ -217,7 +217,9 @@ def inspect_candidates(project_id, query, shortlist, frames, hashes, status):
                 result = _result(query, hit, interval, verdict, index)
                 result.pop("score", None)
                 candidates.append(result)
-    candidates = distinct_activities(candidates)[:5]
+    # One checked anchor may contain two distinct occurrences. The page limit
+    # applies to inspected anchors; keep every confirmed occurrence from them.
+    candidates = distinct_activities(candidates)
     status["checked_candidates"] = len(verdicts)
     status["no_match_candidates"] = sum(
         verdict["decision"] == "no_match" for verdict in verdicts.values()
