@@ -47,7 +47,16 @@ def classify_miss(row, returned, trace, fps_by_asset):
     """Locate the earliest stage at which a labeled positive was lost."""
     expected = row.get("relevant", [])
     if row.get("kind") == "negative":
-        return "false_positive" if returned else "correct_rejection"
+        if returned:
+            return "false_positive"
+        status = trace.get("response_status", {})
+        checked = status.get("checked_candidates")
+        shortlist = trace.get("shortlist")
+        if (trace.get("verifier_error")
+                or (shortlist is not None and checked is not None and checked < len(shortlist))
+                or any(item.get("decision") is None for item in trace.get("verifier", []))):
+            return "verification_incomplete"
+        return "correct_rejection"
     if any(
         candidate_matches(hit, target, fps_by_asset.get(hit.get("asset_id"), 30))
         for hit in returned for target in expected
@@ -88,23 +97,23 @@ def evaluate_rows(rows, returned_by_id, fps_by_asset=None, diagnose_stages=True)
     outcomes = []
     boundary_errors = []
     for row in rows:
-        returned = returned_by_id[row["id"]]
+        returned = returned_by_id[row["id"]][:5]
         expected = row.get("relevant", [])
         trace = row.get("trace", {})
         if row.get("kind") == "negative":
+            stage = classify_miss(row, returned, trace if diagnose_stages else {}, fps_by_asset)
             outcomes.append(
                 {
                     "id": row["id"],
                     "category": row["category"],
                     "split": row["split"],
                     "kind": "negative",
-                    "top5_hit": not bool(returned),
+                    "top5_hit": None if stage == "verification_incomplete" else not bool(returned),
                     "top1_relevant": False,
                     "returned_any": bool(returned),
                     "boundary_error_sec": None,
                     "asset_top5_hit": False,
-                    "failure_stage": classify_miss(row, returned, trace, fps_by_asset)
-                    if diagnose_stages else "not_applicable",
+                    "failure_stage": stage if diagnose_stages else "not_applicable",
                     "latency_ms": trace.get("latency_ms"),
                 }
             )
@@ -167,7 +176,7 @@ def evaluate_rows(rows, returned_by_id, fps_by_asset=None, diagnose_stages=True)
 
     def summarize_group(group):
         positives = [row for row in group if row["kind"] != "negative"]
-        negatives = [row for row in group if row["kind"] == "negative"]
+        negatives = [row for row in group if row["kind"] == "negative" and row["top5_hit"] is not None]
         returned_queries = [row for row in group if row["returned_any"]]
         return {
             "queries": len(group),
@@ -194,9 +203,9 @@ def evaluate_rows(rows, returned_by_id, fps_by_asset=None, diagnose_stages=True)
         "counts": {
             "positive_queries": sum(item["kind"] != "negative" for item in outcomes),
             "negative_queries": sum(item["kind"] == "negative" for item in outcomes),
+            "negative_unresolved": sum(item["failure_stage"] == "verification_incomplete" for item in outcomes),
             "positive_asset_hits": sum(item["asset_top5_hit"] for item in outcomes),
-            "positive_moment_hits": sum(item["top5_hit"] and item["kind"] != "negative"
-                                        for item in outcomes),
+            "positive_moment_hits": sum(item["top5_hit"] for item in outcomes if item["kind"] != "negative"),
             "relevant_first_results": sum(item["top1_relevant"] for item in outcomes),
             "returned_queries": sum(item["returned_any"] for item in outcomes),
             "negative_false_positives": sum(item["returned_any"] and item["kind"] == "negative"
@@ -219,7 +228,7 @@ def evaluate_rows(rows, returned_by_id, fps_by_asset=None, diagnose_stages=True)
             lambda item: item["top1_relevant"],
         ),
         "negative_false_positive_rate": rate(
-            [item for item in outcomes if item["kind"] == "negative"],
+            [item for item in outcomes if item["kind"] == "negative" and item["top5_hit"] is not None],
             lambda item: not item["top5_hit"],
         ),
         "median_boundary_error_sec": (
@@ -351,8 +360,7 @@ def parse_args():
     parser.add_argument(
         "--data-dir",
         type=Path,
-        required=True,
-        help="Dedicated isolated Storyroom data directory containing its indexed projects",
+        help="Dedicated isolated Storyroom data directory (required for live evaluation)",
     )
     parser.add_argument(
         "--allow-free-gemini",
@@ -487,34 +495,76 @@ def install_instrumentation(ai, search_module, db, config, traces, allow_free_ge
     search_module.rank_distinct_events = capture_rank
 
 
+def verify_index_evidence(trace, returned, expected_ids):
+    raw = trace.get("raw_segments", [])
+    if (not expected_ids or len(raw) != trace.get("indexed_segments")
+            or {hit["asset_id"] for hit in raw} != set(expected_ids)
+            or any(hit["asset_id"] not in expected_ids for hit in returned)):
+        raise ValueError("Search evidence does not establish the same indexed footage.")
+
+
+def replay_report(dataset, prior):
+    """Change labels only; require the original prompts and search corpus."""
+    saved = {row["id"]: row for row in prior["queries"]}
+    if len(saved) != len(prior["queries"]) or set(saved) != {row["id"] for row in dataset["queries"]}:
+        raise ValueError("Replay requires the same unique query IDs as the saved run.")
+    clocks = {video["asset_id"]: float(video.get("normalized_fps", 30)) for video in dataset["videos"]}
+    recorded_clocks = prior.get("asset_frame_rates")
+    if recorded_clocks is not None and clocks != recorded_clocks:
+        raise ValueError("The saved footage or frame rates differ from this dataset.")
+    projects = {row["project_id"] for row in dataset["queries"]}
+    per_project = prior.get("project_assets")
+    if per_project is None:
+        if len(projects) != 1:
+            raise ValueError("Legacy evidence cannot establish multiple project inventories.")
+        per_project = {next(iter(projects)): list(clocks)}
+    if (set(per_project) != projects or set().union(*per_project.values()) != set(clocks)
+            or sum(len(ids) for ids in per_project.values()) != len(clocks)):
+        raise ValueError("The project inventories differ from this dataset.")
+    rows = []
+    for row in dataset["queries"]:
+        evidence = saved[row["id"]]
+        if evidence["query"] != row["query"]:
+            raise ValueError("Cannot reuse provider evidence for a changed query.")
+        trace = evidence["trace"]
+        if recorded_clocks is not None:
+            if evidence.get("project_id") != row["project_id"]:
+                raise ValueError("Cannot reuse provider evidence for a different project.")
+        elif any(fps != 30 for fps in clocks.values()):
+            raise ValueError("Legacy evidence cannot establish another frame rate.")
+        verify_index_evidence(trace, evidence["returned"], per_project[row["project_id"]])
+        rows.append({**row, "trace": trace})
+    result = evaluate_rows(rows, {key: item["returned"] for key, item in saved.items()}, clocks)
+    result.update(queries=prior["queries"], provider_requests_this_run=0)
+    if recorded_clocks is not None:
+        result["asset_frame_rates"] = recorded_clocks
+        result["project_assets"] = per_project
+    return result
+
+
 def main():
     args = parse_args()
     repo = Path(__file__).resolve().parents[1]
-    try:
-        data_dir = validate_isolated_data_dir(args.data_dir, repo)
-    except ValueError as error:
-        raise SystemExit(str(error)) from error
     try:
         dataset = validate_dataset(json.loads(args.dataset.read_text()), args.profile)
     except (OSError, json.JSONDecodeError, ValueError) as error:
         raise SystemExit(f"Invalid benchmark: {error}") from error
 
     if args.replay_report:
-        prior = json.loads(args.replay_report.read_text())
-        by_id = {row["id"]: row for row in prior["queries"]}
-        for row in dataset["queries"]:
-            if by_id[row["id"]]["query"] != row["query"]:
-                raise SystemExit("Cannot reuse provider evidence for a changed query.")
-            row["trace"] = by_id[row["id"]].get("trace", {})
-        report = evaluate_rows(dataset["queries"], {
-            row["id"]: by_id[row["id"]]["returned"] for row in dataset["queries"]
-        }, {video["asset_id"]: video.get("normalized_fps", 30)
-            for video in dataset["videos"]})
-        report.update(queries=prior["queries"], replayed_from=str(args.replay_report),
-                      provider_requests_this_run=0, profile=args.profile)
+        try:
+            report = replay_report(dataset, json.loads(args.replay_report.read_text()))
+        except (KeyError, TypeError, ValueError, OSError) as error:
+            raise SystemExit(f"Invalid saved evidence: {error}") from error
+        report.update(replayed_from=str(args.replay_report), profile=args.profile)
         emit_report(report, args.output)
         return
 
+    if args.data_dir is None:
+        raise SystemExit("Live evaluation requires --data-dir.")
+    try:
+        data_dir = validate_isolated_data_dir(args.data_dir, repo)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     os.environ["STORYROOM_DATA"] = str(data_dir)
     # This runner never enables paid-tier requests or paid fallback.
     os.environ["STORYROOM_GEMINI_TIER"] = "unpaid"
@@ -536,7 +586,15 @@ def main():
 
     outputs = {}
     baseline_outputs = {}
+    per_project = {}
+    declared_ids = {video["asset_id"] for video in dataset["videos"]}
     with TestClient(app, headers={"X-Storyroom": "local"}) as client:
+        for pid in {row["project_id"] for row in dataset["queries"]}:
+            per_project[pid] = [asset["id"] for asset in db.rows(
+                "SELECT id FROM assets WHERE project_id=? ORDER BY id", (pid,)
+            ) if asset["id"] in declared_ids]
+        if set().union(*per_project.values()) != declared_ids:
+            raise SystemExit("A labeled video does not belong to the benchmark projects.")
         for row in dataset["queries"]:
             traces["current"] = {}
             started = time.perf_counter()
@@ -549,6 +607,7 @@ def main():
             traces["current"]["latency_ms"] = (time.perf_counter() - started) * 1000
             payload = response.json()
             returned = payload["results"]
+            verify_index_evidence(traces["current"], returned, per_project[row["project_id"]])
             outputs[row["id"]] = returned
             row["trace"] = traces.get("current", {})
             row["trace"]["response_status"] = {
@@ -565,8 +624,11 @@ def main():
         dataset["queries"], baseline_outputs, fps_by_asset, diagnose_stages=False
     )
     report["profile"] = args.profile
+    report["asset_frame_rates"] = fps_by_asset
+    report["project_assets"] = per_project
     report["queries"] = [
-        {"id": row["id"], "query": row["query"], "returned": outputs[row["id"]],
+        {"id": row["id"], "query": row["query"], "project_id": row["project_id"],
+         "returned": outputs[row["id"]],
          "trace": row["trace"]}
         for row in dataset["queries"]
     ]

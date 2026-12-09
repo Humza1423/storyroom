@@ -22,6 +22,7 @@ export function Player({
   sourceFrames,
   onVisualRangeChange,
   inspectionJob,
+  reviewRequest,
 }: {
   preview: Moment | Selection | VisualCandidate | null;
   video: RefObject<HTMLVideoElement | null>;
@@ -31,6 +32,7 @@ export function Player({
   sourceFrames: number;
   onVisualRangeChange?: (range: VisualRange) => void;
   inspectionJob?: ActivityInspectionJob;
+  reviewRequest?: { candidateId: string };
 }) {
   const advanced = useRef(false);
   const prepared = useRef(false);
@@ -90,6 +92,9 @@ export function Player({
     ? `${assembly ? "assembly" : "preview"}:${preview.asset_id}:${preview.id}:${startFrame}:${endFrame}:${reviewingFullSource ? "full-source" : reviewingActivity ? "activity" : "selected-range"}`
     : "";
 
+  // Reopening an approximate match returns to its cut. Activity review keeps
+  // its current view and edited range when the same activity is opened again.
+  const matchReviewRequest = activity ? undefined : reviewRequest;
   useEffect(() => {
     setReview(
       visualRange && activity
@@ -98,7 +103,7 @@ export function Player({
     );
     // Evidence updates may expand the range, but must not change the review mode.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preview?.asset_id, preview?.id]);
+  }, [preview?.asset_id, preview?.id, matchReviewRequest]);
 
   useEffect(() => {
     // A worker can change the playable activity without replacing the video.

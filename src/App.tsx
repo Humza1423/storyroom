@@ -1578,6 +1578,7 @@ export default function App() {
                         ? visualRange
                         : null
                     }
+                    reviewRequest={visualDestination ?? undefined}
                     onVisualRangeChange={setVisualRange}
                     inspectionJob={
                       visualRange

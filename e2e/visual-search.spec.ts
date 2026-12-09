@@ -306,6 +306,12 @@ test("visual candidates can be previewed, selected and independently trimmed", a
     page.getByRole("slider", { name: "Position within selected clip" }),
   ).toBeVisible();
   await expect(page.locator(".assembly-controls span")).toContainText("/ 1.0s");
+  await page.getByRole("button", { name: "View full source video" }).click();
+  await page.getByRole("button", { name: "Play full source video" }).click();
+  await page.getByRole("button", { name: "Preview & adjust visual match 1" }).click();
+  await expect(page.getByRole("slider", { name: "Selected cut in frame" })).toBeVisible();
+  await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true);
+  await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeCloseTo(6 / 30, 2);
   expect(writeRequests).toEqual([]);
   expect(
     await page

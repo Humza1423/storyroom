@@ -388,3 +388,53 @@ def test_report_preserves_explicit_precision_denominators():
     assert result["counts"]["relevant_first_results"] == 1
     assert result["top1_precision_on_returned"] == 0.5
     assert result["positive_top1_accuracy"] == pytest.approx(1 / 3)
+
+
+def test_replay_cannot_credit_sixth_result_or_switch_corpus():
+    row = {"id": "q", "project_id": "p", "query": "a kick", "split": "test",
+           "category": "sports", "kind": "positive",
+           "relevant": [{"asset_id": "a", "start_sec": 1, "end_sec": 2}]}
+    dataset = {"videos": [{"asset_id": "a"}], "queries": [row]}
+    miss = {"asset_id": "a", "start_frame": 90, "end_frame": 120}
+    hit = {"asset_id": "a", "start_frame": 30, "end_frame": 60}
+    evidence = {"id": "q", "project_id": "p", "query": row["query"],
+                "returned": [miss] * 5 + [hit],
+                "trace": {"raw_segments": [hit], "indexed_segments": 1}}
+    prior = {"asset_frame_rates": {"a": 30}, "queries": [evidence]}
+    assert evaluation.replay_report(dataset, prior)["counts"]["positive_moment_hits"] == 0
+    with pytest.raises(ValueError, match="different project"):
+        evaluation.replay_report({**dataset, "queries": [{**row, "project_id": "p2"}]}, prior)
+    with pytest.raises(ValueError, match="frame rates"):
+        evaluation.replay_report({**dataset, "videos": [{"asset_id": "a", "normalized_fps": 60}]}, prior)
+    legacy = {"queries": [evidence]}
+    assert evaluation.replay_report(dataset, legacy)["query_count"] == 1
+    with pytest.raises(ValueError, match="same indexed footage"):
+        evaluation.replay_report({**dataset, "videos": [{"asset_id": "b"}]}, legacy)
+    with pytest.raises(ValueError, match="unique query IDs"):
+        evaluation.replay_report(dataset, {"queries": [evidence, evidence]})
+
+
+def test_negative_verification_failure_is_unknown_but_complete_first_page_is_scored():
+    row = {"category": "sport", "split": "test", "kind": "negative", "relevant": []}
+    common = {"shortlist": [{"candidate_id": "1"}],
+              "response_status": {"has_more": True, "incomplete": True, "checked_candidates": 1}}
+    rows = [{**row, "id": "ok", "trace": common},
+            {**row, "id": "failed", "trace": {**common, "verifier_error": "quota"}},
+            {**row, "id": "partial", "trace": {**common, "verifier": [{"decision": None}]}}]
+    report = evaluation.evaluate_rows(rows, {r["id"]: [] for r in rows})
+    assert report["failure_stage_counts"] == {"correct_rejection": 1, "verification_incomplete": 2}
+    assert report["counts"]["negative_unresolved"] == 2
+    assert report["negative_false_positive_rate"] == 0
+    assert evaluation.evaluate_rows(rows[1:], {"failed": [], "partial": []})["negative_false_positive_rate"] is None
+
+
+def test_replay_rejects_index_from_wrong_project_despite_matching_manifest():
+    dataset = {"videos": [{"asset_id": "a"}, {"asset_id": "b"}], "queries": [
+        {"id": a, "project_id": a, "query": "absent", "split": "test", "kind": "negative",
+         "category": "sports", "relevant": []} for a in ("a", "b")]}
+    prior = {"asset_frame_rates": {"a": 30, "b": 30}, "project_assets": {"a": ["a"], "b": ["b"]},
+             "queries": [{**r, "returned": [],
+                          "trace": {"raw_segments": [{"asset_id": "b"}], "indexed_segments": 1}}
+                         for r in dataset["queries"]]}
+    with pytest.raises(ValueError, match="same indexed footage"):
+        evaluation.replay_report(dataset, prior)

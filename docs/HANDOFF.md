@@ -28,6 +28,8 @@ and [THIRD_PARTY](THIRD_PARTY.md) cover model experiments and licensing boundari
 
 ## Next entry point
 
+Start with the [December search review and next tickets](SEARCH_HANDOFF.md). It supersedes the delivery order below and records the playback gate for PR #6.
+
 Current checkpoint: Gemini-first activity-search preview on
 `codex/gemini-activity-search`, draft PR #6 stacked on evaluation PR #5.
 Read [S1f evidence](CONTINUATION_S1F_EVALUATION.md) first for the 2026-11-05
