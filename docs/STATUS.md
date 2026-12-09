@@ -1,6 +1,10 @@
 # Project status and release checklist
 
-Updated: 2026-11-05. Status: local development preview; release gates remain open.
+Updated: 2026-12-09. Status: local development preview; release gates remain open.
+
+## Visual search evaluation and provisional cuts (2026-12-09)
+
+PR #5 is merged. PR #6 targets main and remains under review. The evaluation now accounts for dense sampling and unresolved negatives. The activity search preserves separate confirmed moves past the fifth result and permits a dense, supported revision to a provisional specific-move edge. These application regressions do not establish accuracy on new footage. The eight-video playback gate remains open. [Checkpoint, evidence and next decisions](SEARCH_HANDOFF.md#december-9-checkpoint).
 
 ## Search S1f — bounded continuation and endpoint comparison (2026-11-05)
 

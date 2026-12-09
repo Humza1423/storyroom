@@ -700,3 +700,23 @@ def test_before_stop_recheck_is_directional_and_bounded(worker):
     activity = output["visual_results"][0]["activity"]
     assert activity["start_frame"] == 0 and activity["end_frame"] == 900
     assert activity["complete"]
+
+
+@pytest.mark.parametrize("direction", ["before", "after"])
+def test_dense_endpoint_can_retract_only_the_tentative_side(worker, direction):
+    payload = json.loads(worker.job["payload"])
+    before = direction == "before"
+    initial = interval(30, 90, before=before, after=not before)
+    payload["candidates"] = [result(initial, intent="specific_move")]
+    worker.job["payload"] = json.dumps(payload)
+    bounds = (36, 90) if before else (30, 84)
+    worker.rows = [interval(*bounds), interval(*bounds)]
+    worker.outcomes = ["observed_stop", "observed_stop"]
+    output = activities.continue_inspection(
+        worker.job, lambda: False, lambda *args: None
+    )
+    assert len(worker.calls) == 2
+    assert worker.requests[1]["provisional_boundary_frame"] == (30 if before else 90)
+    selected = output["visual_results"][0]
+    assert selected["activity"]["complete"]
+    assert (selected["start_frame"], selected["end_frame"]) == bounds

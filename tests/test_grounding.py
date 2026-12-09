@@ -1400,3 +1400,29 @@ def test_cached_display_rounding_cannot_bypass_frame_bounds(fake):
     )
     assert not result and error.inspection_code == "timestamp_out_of_context"
     assert len(fake.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "start,end,valid", [(1, 2.5, True), (1, 1.03, False), (3.2, 4, False)]
+)
+def test_dense_inward_stop_requires_connected_interior(fake, start, end, valid):
+    activity = {
+        **continuation_activity(),
+        "intent": "specific_move",
+        "requested_frames": None,
+    }
+    response = continuation_row()
+    response["intervals"][0].update(start_seconds=start, end_seconds=end)
+    fake.rows = [response]
+    results, error = grounding.inspect_endpoint(
+        "one kick",
+        candidate(context_end=480),
+        established_activity=activity,
+        direction="after",
+        provisional_boundary_frame=390,
+    )
+    if valid:
+        assert error is None
+        assert results["a"]["intervals"][0]["end_frame"] == 375
+    else:
+        assert not results and error.inspection_code == "continuity_unsupported"

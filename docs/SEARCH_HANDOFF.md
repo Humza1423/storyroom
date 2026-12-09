@@ -4,7 +4,7 @@ Storyroom helps an editor find material, choose exact frames, organize them into
 
 ## Start here
 
-Review targets were evaluation PR #5 at 75ef4c9 and activity PR #6 at 00be377. #6 targets #5. Keep #6 open until the playback gate below passes. The eight-clip development database is data/evaluation/gemini-fresh/session/storyroom.sqlite. The 12-source, 40-query replay is a separate dataset under data/evaluation/visual-search/heldout-v1. Its reviewed labels have been used in development. Keep old evidence, proposals and user cuts independent.
+Evaluation PR #5 merged into main at 691393e. Activity PR #6 now targets main. Keep #6 open until the playback gate below passes. The eight-clip development database is data/evaluation/gemini-fresh/session/storyroom.sqlite. The 12-source, 40-query replay is a separate dataset under data/evaluation/visual-search/heldout-v1. Its reviewed labels have been used in development. Keep old evidence, proposals and user cuts independent.
 
 SQLite holds Gemini embeddings for time ranges of normalized video. ExactVectorIndex compares a query vector with those stored vectors. Gemini inspects shortlisted proxy crops. The worker checks adjoining footage. The player lets the editor choose integer frames. A new vector database would affect lookup cost. It would still return the same bad ending if that ending came from the inspection stage.
 
@@ -30,7 +30,15 @@ The corrected 12-source development replay found the right source on 27/27 posit
 
 The proposed combination keeps the existing index, editor and worker, borrows tested evaluation methods and reserves one pretrained comparison for a measured failure. No outside model was run in this review.
 
-## Implementation order for the next chat
+## December 9 checkpoint
+
+The evaluator now forwards dense sampling parameters, charges supplied seconds on the source frame clock and checks actual shortlist coverage. A replay of the 24 stored activity-validation searches found a relevant top-five result for 12/16 positives. All eight negatives returned no clips, but the original evidence cannot certify absence on any of them. Preserve those historic files.
+
+The activity path now returns every distinct confirmed occurrence from each inspected page. The regression exercises five candidate locations containing ten separate moves. A specific move’s provisional edge can also move inward when a dense recheck confirms the same move’s visible boundary. The original football inspection itself reported frame 90 against a reviewed 72–80. A better application rule alone cannot establish that Gemini now sees the earlier ending.
+
+Remaining work includes cancel/retry recovery, measuring complete movements on playback, and the fresh release gate. Accepted cuts and historic evidence stay intact. Use this checkpoint for the roadmap discussion before expanding into automatic Storybin suggestions.
+
+## Review plan and remaining acceptance criteria
 
 1. **Repair measurement and job recovery on #6.** Forward the actual sampling arguments and account for video elapsed seconds using the source frame clock. Record shortlist size, verified candidates, provider failure, confirmed negative and unchecked coverage separately. Seed cancelled jobs with the initial partial evidence, deduplicate active jobs and follow explicit retries in the card. Test cold 6 FPS, complete two-candidate search, cancelled-before-claim and successful retry with a retained draft. Use temporary SQLite and a fake provider first.
 2. **Preserve occurrences and refine provisional edges.** Store or return all already verified occurrences from an inspection page and paginate locally. Group them under their source without claiming that gaps contain the same activity. Separate a trusted interior from tentative start/end bounds. Permit inward or outward revision of a tentative edge only with a connected same-move verdict, ordered in-crop times and visible preparation/finish. Keep contradictory or source-truncated evidence partial. Update proposals only. Test end 90 → 84, two kicks separated by inactivity, jacks followed by burpees, and a broad continuous drill with a pause. Verify a 20-second request yields 600 supported frames or an honest partial/shortfall.

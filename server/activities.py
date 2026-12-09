@@ -479,14 +479,30 @@ def continue_inspection(job, cancelled, progress):
                         )
                     )
             old = (a["start_frame"], a["end_frame"])
+            # Only a dense, same-move observed stop may retract a provisional
+            # edge. A coarse inward verdict schedules this probe at the old
+            # edge and leaves the existing partial proposal usable on failure.
+            confirmed_edge = (
+                probe
+                and probe.get("kind") == "endpoint"
+                and verdict.get("boundary_outcome") == "observed_stop"
+            )
             if before:
-                a["start_frame"] = min(a["start_frame"], interval["start_frame"])
+                a["start_frame"] = (
+                    interval["start_frame"]
+                    if confirmed_edge
+                    else min(a["start_frame"], interval["start_frame"])
+                )
                 a["continues_before"] = interval["continues_before"]
                 a["boundary_conflict_before"] = interval.get(
                     "boundary_conflict_before", False
                 )
             else:
-                a["end_frame"] = max(a["end_frame"], interval["end_frame"])
+                a["end_frame"] = (
+                    interval["end_frame"]
+                    if confirmed_edge
+                    else max(a["end_frame"], interval["end_frame"])
+                )
                 a["continues_after"] = interval["continues_after"]
                 a["boundary_conflict_after"] = interval.get(
                     "boundary_conflict_after", False
